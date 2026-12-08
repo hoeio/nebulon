@@ -7,3 +7,6 @@ firebase-debug.log
 .firebase
 .playwright-mcp
 tsconfig.tsbuildinfo
+
+# local worlds — your data, not the repo's
+/data/

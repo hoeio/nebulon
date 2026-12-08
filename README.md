@@ -1,92 +1,55 @@
-# Nebulon — MVP
+# Nebulon
 
-Worldbuilding platform where a Timeline, an SVG Map and a Markdown Wiki share one
-clock, with a Gemini co-creator that can only *propose* changes.
+세계관을 만드는 도구입니다. 지도, 연표, 위키가 같은 해를 봅니다. 연도를 옮기면
+국경이 움직이고, 인물이 이동하고, 그 시대의 사건과 문서가 앞으로 나옵니다.
 
-**Live:** https://nebulon-mvp.web.app
-**GCP project:** `woobin-1295` · **Firestore:** the project's default database
-(only the first database in a project gets free quota — see
-`.claude/rules/architecture.md`)
+내 컴퓨터에서 돌아갑니다. 계정도 클라우드도 없고, 세계는 `data/worlds/`에
+JSON 파일 하나씩으로 저장됩니다.
 
-## Shape
+## 시작하기
 
-| Piece | Where | Why |
-| --- | --- | --- |
-| Frontend | Vite + React, Firebase Hosting | static files, free tier |
-| Data | Firestore (default DB) | one doc per world (metadata + map entities), `docs`/`comments` subcollections |
-| Auth | Firebase Auth — email/password + anonymous | anonymous lets visitors sign the guestbook |
-| AI | Cloud Run function `ai` (asia-northeast3) | keeps the Gemini key server-side |
-| Key | Secret Manager `GEMINI_API_KEY` | never reaches the browser |
+Node 23.6 이상이 필요합니다.
 
-The web `apiKey` in `src/firebase.ts` is a public project identifier, not a
-credential — `firestore.rules` is what actually guards the data.
-
-## Commands
-
-```bash
+```
 npm install
-cd functions && npm install && cd ..   # firebase deploy parses triggers locally
-npm run dev      # localhost:5173; /api/ai proxies to the deployed function
-npm test         # pure-logic checks (panel cycling, ranking, hit tests)
-npm run build
-npm run deploy   # build + firebase deploy
+npm start
 ```
 
-Deploying only the function:
+http://localhost:4317 을 엽니다. 처음이라면 **예시 세계 열어보기**를 누르고 아래
+연도 막대를 끌어 보세요.
 
-```bash
-gcloud functions deploy ai --gen2 --region=asia-northeast3 --runtime=nodejs22 \
-  --source=functions --entry-point=ai --trigger-http --allow-unauthenticated \
-  --set-secrets=GEMINI_API_KEY=GEMINI_API_KEY:latest \
-  --memory=512Mi --cpu=1 --concurrency=8 --max-instances=3 --project=woobin-1295
+### 공동 창작 (선택)
+
+Gemini가 세계를 읽고 문서, 장소, 인물, 사건, 세력을 **제안**합니다. 제안은
+수락하기 전까지 아무것도 바꾸지 않고, 수락한 것도 ⌘Z로 되돌릴 수 있습니다.
+
+```
+GEMINI_API_KEY=발급받은키 npm start
 ```
 
-## Cost controls
+키는 서버만 읽고, 브라우저나 세계 파일에는 저장되지 않습니다.
+`GEMINI_MODEL`로 모델을 바꿀 수 있습니다(기본 `gemini-2.5-flash`).
 
-- **100 AI calls/user/day**, enforced by a Firestore transaction so it survives
-  instance recycling, and failing closed. Plus 60/hour as an in-memory burst guard.
-- Budget alert at 70,000 KRW/month on this project (50/90/100%).
-- Function: scales to zero, `maxInstances=3`, `concurrency=8`.
-- Model `gemini-2.5-flash` with `thinkingBudget: 0` (~3× cheaper per call; raise it
-  in `functions/index.js` if proposal quality disappoints).
-- World context sent to the model is capped at 30k chars, bodies truncated first.
-- Edits batch into one Firestore write per ~700ms burst.
+## 쓰는 법
 
-Measured: ~$0.004 per AI call (9,014 input + 283 output tokens at the context cap).
-Everything except Gemini stays inside the always-free tiers — roughly $1/mo at 10
-active users, $12 at 100, $120 at 1,000. Full breakdown in
-[`.claude/rules/cost.md`](./.claude/rules/cost.md).
+| 동작 | 방법 |
+| --- | --- |
+| 연도 한 해씩 / 10년씩 | `[` `]` / `⇧[` `⇧]` |
+| 역사 재생 | `Space` |
+| 무엇이든 찾기 | `⌘K` (문서, 장소, 인물, 연도, 명령) |
+| 실행 취소 / 다시 실행 | `⌘Z` / `⇧⌘Z` |
+| 도구 | `V` 선택 · `P` 장소 · `C` 인물 · `E` 사건 · `F` 세력 · `R` 길 · `T` 지형 |
+| 영토 그리기 | 클릭으로 꼭짓점, 또는 끌어서 그리기 · 첫 점을 누르거나 `Enter`로 닫기 |
+| 시대마다 다른 영토 | 세력을 선택하고 연도를 옮긴 뒤 **영토 다시 그리기** |
+| 인물·장소 이동 | 인스펙터에서 **이동 기록**을 켜고 연도마다 핀을 끌기 |
+| 문서 링크 | 본문에 `[[문서 제목]]` — 없는 문서면 눌러서 바로 만듭니다 |
 
-Full developer handoff — architecture, data model, invariants, gotchas, cost
-breakdown, and the original MVP spec — is in [`CLAUDE.md`](./CLAUDE.md) and
-[`.claude/rules/`](./.claude/rules/). Read those before changing anything.
+## 개발
 
-## Keys
-
-Nebulon uses its own dedicated Gemini key ("Nebulon MVP", restricted to
-`generativelanguage.googleapis.com`), stored as version 2 of the
-`GEMINI_API_KEY` secret. It has never appeared in a chat log or a file.
-
-The older key named **"Ohlando"** in this project was exposed in a transcript
-and no longer powers Nebulon — but if another of your apps still uses it,
-rotate it there on its own schedule.
-
-To swap Nebulon's key later:
-
-```bash
-printf 'NEW_KEY' | gcloud secrets versions add GEMINI_API_KEY --data-file=- --project=woobin-1295
-firebase deploy --only functions   # picks up :latest
+```
+npm run dev        # Vite 개발 서버, 같은 API 포함
+npm test           # node --test
+npm run typecheck
 ```
 
-## Deliberate gaps
-
-- Route "shortest path" is a straight line between markers; intersecting roads
-  don't merge into junctions yet.
-- Undo history is per-session (50 snapshots in memory), not persisted across reloads.
-- `views` can be set to any number by any reader — the rules only constrain *which*
-  field changes, so ranking is manipulable. Move it behind a function if it matters.
-- No live multiplayer: a world loads once per session; two editors would clobber.
-- Full-text search filters client-side over the loaded world. Fine to a few hundred
-  documents.
-- Google sign-in is off (needs an OAuth client); email/password only. Two clicks in
-  the Firebase console to add.
+구조와 규칙은 `CLAUDE.md`와 `.claude/rules/`에 있습니다.

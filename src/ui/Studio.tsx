@@ -23,28 +23,29 @@ export function Studio() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
-      if (mod && e.key.toLowerCase() === 'k') {
+      // e.code, not e.key: with the Korean IME on, V arrives as "ㅍ".
+      if (mod && e.code === 'KeyK') {
         e.preventDefault()
         return set({ palette: !get().palette })
       }
       // Text fields keep their own undo, selection and spaces.
       if (isTyping(e) || get().dialog || get().palette) return
-      if (mod && e.key.toLowerCase() === 'z') {
+      if (mod && e.code === 'KeyZ') {
         e.preventDefault()
         return e.shiftKey ? redo() : undo()
       }
-      if (mod && e.key.toLowerCase() === 'y') return (e.preventDefault(), redo())
+      if (mod && e.code === 'KeyY') return (e.preventDefault(), redo())
       if (mod || e.altKey) return
       const y = get().world!.year
       const step = e.shiftKey ? 10 : 1
-      if (e.key === '[' || e.key === '{') return setYear(y - step)
-      if (e.key === ']' || e.key === '}') return setYear(y + step)
-      if (e.key === ' ') {
+      if (e.code === 'BracketLeft') return setYear(y - step)
+      if (e.code === 'BracketRight') return setYear(y + step)
+      if (e.code === 'Space') {
         e.preventDefault()
         return set({ playing: !get().playing })
       }
       if (e.key === 'Escape') return set({ tool: 'select', redraw: null, routeFrom: null })
-      const t = TOOLS.find((t) => t.key === e.key.toLowerCase())
+      const t = TOOLS.find((t) => e.code === `Key${t.key.toUpperCase()}`)
       if (t) set({ tool: t.id, redraw: null, routeFrom: null })
     }
     window.addEventListener('keydown', onKey)

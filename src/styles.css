@@ -1641,3 +1641,18 @@ button.icon {
     scroll-behavior: auto !important;
   }
 }
+
+.crash {
+  max-width: 560px;
+  margin: 18vh auto 0;
+  padding: 0 24px;
+  display: grid;
+  gap: 14px;
+}
+.crash h1 {
+  font: 400 30px var(--serif);
+}
+.crash p {
+  color: var(--ink-2);
+  margin: 0;
+}

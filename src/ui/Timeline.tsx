@@ -5,6 +5,7 @@
  */
 import { useEffect, useMemo, useRef } from 'react'
 import { clamp } from '../lib/geo.ts'
+import { NumField } from './NumField.tsx'
 import { get, openDoc, openEnt, set, setYear, useStore } from '../state.ts'
 
 const STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000]
@@ -81,15 +82,7 @@ export function Timeline() {
           {playing ? '❚❚' : '▶'}
         </button>
         <label className="tl-year">
-          <input
-            type="number"
-            className="num"
-            value={w.year}
-            min={w.from}
-            max={w.to}
-            onChange={(e) => setYear(Number(e.target.value))}
-            aria-label="현재 연도"
-          />
+          <NumField label="현재 연도" value={w.year} onCommit={setYear} />
           <span>년</span>
         </label>
       </div>

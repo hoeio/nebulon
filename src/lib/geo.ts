@@ -38,7 +38,8 @@ export function labelSpot(poly: number[][], avoid: number[][]): number[] {
     for (let j = 1; j < 12; j++) {
       const p = [x0 + ((x1 - x0) * i) / 12, y0 + ((y1 - y0) * j) / 12]
       if (!pointInPoly(p, poly)) continue
-      const clear = Math.min(diag / 4, ...avoid.map((a) => Math.hypot(a[0] - p[0], a[1] - p[1]) * 1.6 + Math.abs(a[1] - p[1])))
+      let clear = diag / 4 // a loop, not Math.min(...avoid): spreading thousands of pins overflows the call stack
+      for (const a of avoid) clear = Math.min(clear, Math.hypot(a[0] - p[0], a[1] - p[1]) * 1.6 + Math.abs(a[1] - p[1]))
       const score = clear - Math.hypot(p[0] - c[0], p[1] - c[1]) * 0.35
       if (score > bestScore) {
         bestScore = score

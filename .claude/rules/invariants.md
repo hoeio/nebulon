@@ -40,3 +40,8 @@
 
 11. **No browser dialogs.** `alert/confirm/prompt` are never called; use
     `ask()` / `confirmAsk()` / `notify()` from `state.ts`, rendered by `Dialogs`.
+
+12. **Saves carry their base version.** `flush()` sends `x-nebulon-base` (the
+    `updatedAt` last loaded/saved); `writeWorld` answers 409 if the file moved
+    on, and the client asks before overwriting. Leaving a world goes through
+    `canLeave()`, which flushes and asks before discarding unsaved edits.

@@ -42,5 +42,5 @@ dual-panel layout and community/viewer features.
 - Routes are straight lines between places; no junctions or shortest-path routing (spec 4.3E).
 - Recording an era redraws the whole polygon; no vertex editing.
 - Undo history is in memory; a reload starts a fresh 100-step stack.
-- One editor at a time: two browser tabs on the same world overwrite each other (last save wins).
+- One editor at a time: a second tab on the same world gets a conflict dialog (keep mine / load theirs), not a merge.
 - Co-creator chat history is per-browser (localStorage), not in the world file.

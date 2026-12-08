@@ -4,6 +4,7 @@
  * applies them through the same commit() as the user's own edits.
  */
 import { alive, stateAt } from '../src/lib/geo.ts'
+import { alternating } from '../src/lib/world.ts'
 import type { ChatMsg, Proposal, World } from '../src/lib/types.ts'
 
 const MODEL = () => process.env.GEMINI_MODEL ?? 'gemini-2.5-flash'
@@ -123,7 +124,9 @@ export function filterProposals(list: Proposal[], w: World): Proposal[] {
       if ((p.op === 'createDoc' || p.op === 'updateDoc') && !p.body?.trim()) return false
       if ((p.op === 'updateDoc' || p.op === 'deleteDoc') && !docIds.has(p.docId!)) return false
       if ((p.op === 'updateEnt' || p.op === 'deleteEnt') && !entIds.has(p.entId!)) return false
-      if (p.op === 'createFaction' && !(Array.isArray(p.points) && p.points.length >= 4)) return false
+      if (p.points !== undefined && !(Array.isArray(p.points) && p.points.every((q) => Array.isArray(q) && q.length >= 2 && Number.isFinite(q[0]) && Number.isFinite(q[1]))))
+        return false
+      if (p.op === 'createFaction' && !(p.points && p.points.length >= 4)) return false
       if (['createPlace', 'createPerson', 'createEvent'].includes(p.op) && (p.x == null || p.y == null)) return false
       const k = JSON.stringify([p.op, p.docId, p.entId, p.title, p.body, p.name, p.x, p.y, p.points])
       return seen.has(k) ? false : (seen.add(k), true)
@@ -142,8 +145,9 @@ export class AiError extends Error {
 export async function askGemini(w: World, year: number, history: ChatMsg[]) {
   const key = process.env.GEMINI_API_KEY
   if (!key) throw new AiError('no-key', 503)
-  const turns = history.slice(-12)
-  const latest = turns.at(-1)?.text ?? ''
+  const turns = alternating(history.slice(-12))
+  if (turns.at(-1)?.role !== 'user') throw new AiError('nothing to answer', 400)
+  const latest = turns.at(-1)!.text
   const contents = [
     { role: 'user', parts: [{ text: `WORLD CONTEXT (JSON):\n${buildContext(w, year, latest)}` }] },
     { role: 'model', parts: [{ text: '{"reply":"Ready.","proposals":[],"followups":[]}' }] },

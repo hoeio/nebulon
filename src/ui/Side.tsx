@@ -10,6 +10,7 @@ import {
 import { CoCreator } from './CoCreator.tsx'
 import { focusMap } from './MapStage.tsx'
 import { md, onLinkClick } from './md.ts'
+import { NumField } from './NumField.tsx'
 
 export function Side() {
   const { tab, page, world } = useStore()
@@ -224,7 +225,6 @@ function Inspector({ e, w }: { e: Ent; w: World }) {
   const s = stateAt(e, w.year)
   const isPin = e.type === 'place' || e.type === 'person' || e.type === 'event'
   const here = alive(e, w.year)
-  const num = (v: string, fallback: number) => (Number.isFinite(Number(v)) && v !== '' ? Math.round(Number(v)) : fallback)
   const routeEnds = e.type === 'route' ? [w.ents.find((x) => x.id === e.from), w.ents.find((x) => x.id === e.to)] : []
 
   return (
@@ -263,17 +263,17 @@ function Inspector({ e, w }: { e: Ent; w: World }) {
         {e.type === 'event' ? (
           <label>
             <span>연도</span>
-            <input type="number" className="num" value={e.start} onChange={(ev) => { const y = num(ev.target.value, e.start); patchEnt(e.id, { start: y, end: y }, `연도 ${e.id}`) }} />
+            <NumField label="연도" value={e.start} onCommit={(y) => patchEnt(e.id, { start: y, end: y }, `연도 ${e.id}`)} />
           </label>
         ) : (
           <>
             <label>
               <span>{e.type === 'person' ? '태어남' : '시작'}</span>
-              <input type="number" className="num" value={e.start} onChange={(ev) => patchEnt(e.id, { start: Math.min(num(ev.target.value, e.start), e.end) }, `시작 ${e.id}`)} />
+              <NumField label="시작" value={e.start} onCommit={(y) => patchEnt(e.id, { start: Math.min(y, e.end) }, `시작 ${e.id}`)} />
             </label>
             <label>
               <span>{e.type === 'person' ? '죽음' : '끝'}</span>
-              <input type="number" className="num" value={e.end} onChange={(ev) => patchEnt(e.id, { end: Math.max(num(ev.target.value, e.end), e.start) }, `끝 ${e.id}`)} />
+              <NumField label="끝" value={e.end} onCommit={(y) => patchEnt(e.id, { end: Math.max(y, e.start) }, `끝 ${e.id}`)} />
             </label>
           </>
         )}
@@ -397,7 +397,7 @@ function DocView({ d, w, owner }: { d: Doc; w: World; owner?: Ent }) {
         )}
         <div className="doc-meta">
           <label className="doc-year">
-            <input type="number" className="num" value={d.year} onChange={(e) => patchDoc(d.id, { year: Math.round(Number(e.target.value) || 0) }, `연도 ${d.id}`)} aria-label="문서 연도" />
+            <NumField label="문서 연도" value={d.year} onCommit={(y) => patchDoc(d.id, { year: y }, `연도 ${d.id}`)} />
             <span>년</span>
           </label>
           <button className="link small" onClick={() => setYear(d.year)}>

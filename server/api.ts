@@ -5,6 +5,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { AiError, askGemini } from './ai.ts'
 import { deleteWorld, listWorlds, readWorld, writeWorld } from './files.ts'
+import { normalizeWorld } from '../src/lib/world.ts'
 
 const MAX_BODY = 50 * 1024 * 1024
 
@@ -33,9 +34,19 @@ async function readJson(req: IncomingMessage): Promise<any> {
  * the Host must be local (defeats DNS rebinding), and writes must be JSON
  * (a cross-origin JSON request needs a CORS preflight we never grant).
  */
+const LOCAL = ['localhost', '127.0.0.1', '[::1]']
 function trusted(req: IncomingMessage) {
   const host = (req.headers.host ?? '').replace(/:\d+$/, '')
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return false
+  if (!LOCAL.includes(host)) return false
+  // Belt and braces: browsers say where a request came from; refuse other sites outright.
+  const origin = req.headers.origin
+  if (origin && origin !== 'null') {
+    try {
+      if (!LOCAL.includes(new URL(origin).hostname)) return false
+    } catch {
+      return false
+    }
+  }
   if (req.method === 'GET' || req.method === 'DELETE') return true
   return (req.headers['content-type'] ?? '').startsWith('application/json')
 }
@@ -56,14 +67,16 @@ export async function handle(req: IncomingMessage, res: ServerResponse): Promise
     } else if (m && req.method === 'PUT') {
       const w = await readJson(req)
       if (w?.id !== m[1]) return send(res, 400, { error: 'id mismatch' }), true
-      await writeWorld(w)
+      const base = req.headers['x-nebulon-base']
+      await writeWorld(w, base === undefined ? undefined : Number(base))
       send(res, 200, { ok: true })
     } else if (m && req.method === 'DELETE') {
       await deleteWorld(m[1])
       send(res, 200, { ok: true })
     } else if (url.pathname === '/api/ai' && req.method === 'POST') {
       const { world, year, messages } = await readJson(req)
-      send(res, 200, await askGemini(world, Number(year), messages ?? []))
+      if (!Array.isArray(messages)) return send(res, 400, { error: 'messages must be a list' }), true
+      send(res, 200, await askGemini(normalizeWorld(world, 'request'), Number(year) || 0, messages))
     } else {
       send(res, 404, { error: 'not found' })
     }

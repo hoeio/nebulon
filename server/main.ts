@@ -14,7 +14,13 @@ const TYPES: Record<string, string> = {
 }
 
 async function serveStatic(path: string, res: import('node:http').ServerResponse) {
-  const rel = normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, '')
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(path)
+  } catch {
+    return void res.writeHead(400).end('bad path')
+  }
+  const rel = normalize(decoded).replace(/^(\.\.[/\\])+/, '')
   let p = join(DIST, rel)
   if (!p.startsWith(DIST) || !(await stat(p).then((s) => s.isFile(), () => false))) p = join(DIST, 'index.html')
   const body = await readFile(p)

@@ -8,6 +8,7 @@ import { alive, centroid, clamp, factionAt, stateAt, withKey } from './lib/geo.t
 import { genTerrain } from './lib/terrain.ts'
 import { findByTitle } from './lib/wiki.ts'
 import { FACTION_COLORS } from './lib/types.ts'
+import { normalizeWorld, withoutEnt } from './lib/world.ts'
 import type { ChatMsg, Doc, Ent, EntType, Proposal, World, WorldSummary } from './lib/types.ts'
 
 /* ------------------------------------------------------------------ types */
@@ -127,7 +128,7 @@ function travel(from: 'past' | 'future') {
   if (!snap || !state.world) return
   const other = from === 'past' ? 'future' : 'past'
   // The year is where you're looking, not part of the edit — keep it.
-  const world = { ...snap.world, year: state.world.year, updatedAt: Date.now() }
+  const world = { ...snap.world, year: clamp(state.world.year, snap.world.from, snap.world.to), updatedAt: Date.now() }
   set({
     world,
     [from]: stack.slice(0, -1),
@@ -145,37 +146,86 @@ const pageStillExists = (w: World) =>
 
 /* ----------------------------------------------------------- persistence */
 
+/*
+ * `pending` is the newest world not yet on disk. Saves carry their own
+ * snapshot, so nothing here depends on which world is open by the time a save
+ * or retry runs. `base` is the updatedAt the file had when we last loaded or
+ * saved it; the server refuses (409) if another tab has saved since.
+ */
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let inFlight: Promise<void> | null = null
-let dirty = false
+let pending: World | null = null
+let base: { id: string; at: number } | null = null
+let conflict = false
 
 function scheduleSave() {
-  dirty = true
+  pending = state.world
   set({ save: 'saving' })
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(flush, 600)
+  if (!conflict) saveTimer = setTimeout(flush, 600)
 }
 
 /** One save at a time; edits made during a save trigger exactly one more. */
-export async function flush(): Promise<void> {
+export async function flush(force = false): Promise<void> {
   clearTimeout(saveTimer)
-  if (inFlight) return inFlight.then(() => (dirty ? flush() : undefined))
-  if (!dirty || !state.world) return
-  dirty = false
-  const w = state.world
-  inFlight = api(`/api/worlds/${w.id}`, { method: 'PUT', body: JSON.stringify(w) })
-    .then(() => set({ save: dirty ? 'saving' : 'saved', saveError: null }))
+  if (inFlight) {
+    await inFlight
+    return pending ? flush(force) : undefined
+  }
+  if (!pending || (conflict && !force)) return
+  const w = pending
+  pending = null
+  const headers: Record<string, string> = {}
+  if (!force && base?.id === w.id) headers['x-nebulon-base'] = String(base.at)
+  inFlight = api(`/api/worlds/${w.id}`, { method: 'PUT', body: JSON.stringify(w), headers })
+    .then(() => {
+      base = { id: w.id, at: w.updatedAt }
+      conflict = false
+      set({ save: pending ? 'saving' : 'saved', saveError: null })
+    })
     .catch((e) => {
-      dirty = true
+      pending ??= w
       set({ save: 'error', saveError: e.message })
-      saveTimer = setTimeout(flush, 5000) // keep trying; the data is still in memory
+      if (e.status === 409) {
+        conflict = true
+        resolveConflict(w)
+      } else saveTimer = setTimeout(flush, 5000) // keep trying; the data is still in memory
     })
     .finally(() => (inFlight = null))
   return inFlight
 }
 
+async function resolveConflict(w: World) {
+  const keep = await confirmAsk(
+    '다른 곳에서 바뀐 세계',
+    `“${w.name}”이(가) 다른 탭이나 창에서 저장되었습니다. 이 탭의 내용으로 덮어쓰거나, 저장된 내용을 다시 불러올 수 있습니다.`,
+    '이 탭 내용으로 덮어쓰기'
+  )
+  if (keep) return flush(true)
+  pending = null
+  conflict = false
+  if (state.world?.id === w.id) openWorld(w.id)
+}
+
+/** Before leaving a world: save, and if that fails, ask before throwing edits away. */
+async function canLeave(): Promise<boolean> {
+  await flush()
+  if (!pending) return true
+  const drop = await confirmAsk(
+    '저장되지 않은 변경',
+    `변경 내용을 저장하지 못했습니다${state.saveError ? ` (${state.saveError})` : ''}. 지금 나가면 이 변경을 잃습니다.`,
+    '버리고 나가기'
+  )
+  if (drop) {
+    pending = null
+    conflict = false
+    clearTimeout(saveTimer)
+  }
+  return drop
+}
+
 window.addEventListener('beforeunload', (e) => {
-  if (dirty || inFlight) e.preventDefault()
+  if (pending || inFlight) e.preventDefault()
 })
 
 async function api(path: string, init: RequestInit = {}) {
@@ -224,21 +274,30 @@ export async function createWorld() {
   const to = Math.max(from + 1, Math.round(Number(v.to) || from + 1000))
   const w = { ...blankWorld(v.name.trim() || '이름 없는 세계'), from, to, year: from }
   if (v.seed === 'gen') w.ents = terrainEnts(Math.floor(Math.random() * 1e9), w)
-  await saveNewWorld(w)
+  await saveNewWorld(w).catch((e) => notify(`만들지 못했습니다: ${e.message}`, true))
 }
 
 export async function removeWorld(s: WorldSummary) {
   if (!(await confirmAsk(`“${s.name}” 삭제`, '세계 파일이 디스크에서 지워집니다. 되돌릴 수 없습니다.', '삭제'))) return
-  await api(`/api/worlds/${s.id}`, { method: 'DELETE' })
-  notify('삭제했습니다')
+  try {
+    await api(`/api/worlds/${s.id}`, { method: 'DELETE' })
+    notify('삭제했습니다')
+  } catch (e: any) {
+    notify(`삭제하지 못했습니다: ${e.message}`, true)
+  }
   loadLibrary()
 }
 
 export async function importWorld(file: File) {
   try {
-    const w = JSON.parse(await file.text()) as World
-    if (!Array.isArray(w.ents) || !Array.isArray(w.docs) || typeof w.name !== 'string') throw new Error('Nebulon 세계 파일이 아닙니다')
-    await saveNewWorld({ ...w, id: blankWorld('').id, updatedAt: Date.now() })
+    let raw: any
+    try {
+      raw = JSON.parse(await file.text())
+    } catch {
+      throw new Error('JSON 파일이 아닙니다')
+    }
+    if (!Array.isArray(raw?.ents) || !Array.isArray(raw?.docs)) throw new Error('Nebulon 세계 파일이 아닙니다')
+    await saveNewWorld({ ...normalizeWorld(raw, blankWorld('').id), updatedAt: Date.now() })
   } catch (e: any) {
     notify(`가져오지 못했습니다: ${e.message}`, true)
   }
@@ -249,17 +308,21 @@ export function exportWorld(w: World) {
   a.href = URL.createObjectURL(new Blob([JSON.stringify(w, null, 1)], { type: 'application/json' }))
   a.download = `${w.name.replace(/[^\p{L}\p{N}]+/gu, '-')}.nebulon.json`
   a.click()
-  URL.revokeObjectURL(a.href)
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000) // Safari/Firefox still need it right after click()
 }
 
 /* ------------------------------------------------------------------ world */
 
+/** Callers make sure the previous world is saved or abandoned (see canLeave). */
 export async function openWorld(id: string) {
-  await flush()
-  set({ world: null, past: [], future: [], page: null, tool: 'select', redraw: null, routeFrom: null, playing: false, chat: loadChat(id), save: 'saved' })
+  aiRequest++ // a reply still on its way belongs to the world it was asked in
+  set({ world: null, past: [], future: [], page: null, tool: 'select', redraw: null, routeFrom: null, playing: false, chat: loadChat(id), thinking: false, save: 'saved', saveError: null })
   try {
     const w: World = await api(`/api/worlds/${id}`)
-    if (state.route.name === 'world' && state.route.id === id) set({ world: w })
+    if (state.route.name === 'world' && state.route.id === id) {
+      base = { id, at: w.updatedAt }
+      set({ world: w })
+    }
   } catch (e: any) {
     notify(e.status === 404 ? '그런 세계가 없습니다' : `열지 못했습니다: ${e.message}`, true)
     location.hash = '#/'
@@ -383,16 +446,7 @@ export const patchEnt = (id: string, patch: Partial<Ent>, label = '지도 편집
 export async function removeEnt(id: string) {
   const e = state.world?.ents.find((x) => x.id === id)
   if (!e) return
-  commit('지도에서 삭제', (w) => ({
-    ...w,
-    ents: w.ents
-      .filter((x) => x.id !== id && x.from !== id && x.to !== id)
-      .map((x) => ({
-        ...x,
-        factionId: x.factionId === id ? undefined : x.factionId,
-        parentId: x.parentId === id ? undefined : x.parentId,
-      })),
-  }))
+  commit('지도에서 삭제', (w) => withoutEnt(w, id))
   set({ page: null })
   notify(`${e.name ?? '요소'}를 지웠습니다 · ⌘Z로 되돌리기`)
 }
@@ -551,13 +605,16 @@ function loadChat(id: string): ChatMsg[] {
     return []
   }
 }
-function setChat(chat: ChatMsg[]) {
-  set({ chat })
+function storeChat(id: string, chat: ChatMsg[]) {
   try {
-    if (state.world) localStorage.setItem(chatKey(state.world.id), JSON.stringify(chat.slice(-60)))
+    localStorage.setItem(chatKey(id), JSON.stringify(chat.slice(-60)))
   } catch {
     /* storage full or blocked: the chat still works for this session */
   }
+}
+function setChat(chat: ChatMsg[]) {
+  set({ chat })
+  if (state.world) storeChat(state.world.id, chat)
 }
 export const clearChat = () => setChat([])
 
@@ -571,20 +628,31 @@ const asHistory = (m: ChatMsg): ChatMsg => ({
       : ''),
 })
 
+let aiRequest = 0
+
 export async function sendToAI(text: string) {
   const w = state.world
   if (!w || !text.trim() || state.thinking) return
   const chat = [...state.chat.filter((m) => !m.error), { role: 'user' as const, text: text.trim() }]
   setChat(chat)
   set({ thinking: true, tab: 'ai' })
+  const mine = ++aiRequest
+  let reply: ChatMsg
   try {
     const r = await api('/api/ai', { method: 'POST', body: JSON.stringify({ world: w, year: w.year, messages: chat.map(asHistory) }) })
-    setChat([...state.chat, { role: 'model', text: r.reply, proposals: r.proposals.map((p: Proposal) => ({ ...p, state: 'open' })), followups: r.followups }])
+    reply = { role: 'model', text: r.reply, proposals: r.proposals.map((p: Proposal) => ({ ...p, state: 'open' })), followups: r.followups }
   } catch (e: any) {
     const msg = e.message === 'no-key' ? 'GEMINI_API_KEY가 설정되지 않았습니다. 서버를 키와 함께 다시 시작해 주세요.' : `응답을 받지 못했습니다: ${e.message}`
-    setChat([...state.chat, { role: 'model', text: msg, error: true }])
-  } finally {
-    set({ thinking: false })
+    reply = { role: 'model', text: msg, error: true }
+  }
+  if (state.world?.id === w.id) {
+    setChat([...state.chat, reply])
+    if (mine === aiRequest) set({ thinking: false })
+  } else if (!reply.error) {
+    // The user left for another world while we waited. File the answer with the
+    // world it was about, where its proposals' ids mean something.
+    storeChat(w.id, [...chat, reply])
+    notify(`“${w.name}”에 대한 답이 도착했습니다. 그 세계의 공동 창작에서 볼 수 있습니다.`)
   }
 }
 
@@ -657,14 +725,28 @@ function applyProposal(p: Proposal, label: string): boolean {
       if (p.color) patch.color = p.color
       if (p.year != null) patch.start = p.year
       if (p.end != null) patch.end = p.end
-      if (p.x != null && p.y != null && !e.keys?.length) Object.assign(patch, { x: p.x, y: p.y })
-      if (p.points?.length && e.type === 'faction') patch.points = p.points
+      const pos = p.x != null && p.y != null ? { x: clamp(p.x, 0, w.w), y: clamp(p.y, 0, w.h) } : null
+      const poly = p.points?.length && e.type === 'faction' ? p.points.map(([x, y]) => [clamp(x, 0, w.w), clamp(y, 0, w.h)]) : null
+      if (e.keys?.length) {
+        // Entities with eras change "as of now": record it for the current year.
+        let keys = e.keys
+        if (pos) keys = withKey(keys, { ...(keys.find((k) => k.year === w.year) ?? {}), year: w.year, ...pos })
+        if (poly) keys = withKey(keys, { ...(keys.find((k) => k.year === w.year) ?? {}), year: w.year, points: poly })
+        if (keys !== e.keys) patch.keys = keys
+      } else {
+        if (pos) Object.assign(patch, pos)
+        if (poly) patch.points = poly
+      }
+      if (!Object.keys(patch).length) {
+        notify('바꿀 내용이 없는 제안입니다', true)
+        return false
+      }
       patchEnt(e.id, patch, label)
       return true
     }
     case 'deleteEnt':
       if (!w.ents.some((x) => x.id === p.entId)) return stale()
-      commit(label, (w) => ({ ...w, ents: w.ents.filter((e) => e.id !== p.entId && e.from !== p.entId && e.to !== p.entId) }))
+      commit(label, (w) => withoutEnt(w, p.entId!))
       return true
   }
 }
@@ -688,14 +770,20 @@ export function describe(p: Proposal, w: World): string {
 
 /* --------------------------------------------------------------- routing */
 
-function route() {
+async function route() {
   const m = location.hash.match(/^#\/w\/([a-z0-9-]+)/)
-  if (m) {
-    set({ route: { name: 'world', id: m[1] } })
-    if (state.world?.id !== m[1]) openWorld(m[1])
+  const target = m?.[1] ?? null
+  const current = state.world?.id ?? null
+  if (current && current !== target && !(await canLeave())) {
+    history.replaceState(null, '', `#/w/${current}`) // stay; replaceState fires no hashchange
+    return
+  }
+  if (target) {
+    set({ route: { name: 'world', id: target } })
+    if (current !== target) openWorld(target)
   } else {
-    flush()
-    set({ route: { name: 'library' }, world: null, page: null })
+    aiRequest++
+    set({ route: { name: 'library' }, world: null, page: null, thinking: false })
     loadLibrary()
   }
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chainOf, factionAt, pointInPoly, stateAt, withKey } from './geo.ts'
+import { chainOf, factionAt, labelSpot, pointInPoly, stateAt, withKey } from './geo.ts'
 import { genTerrain } from './terrain.ts'
 import { backlinks, linkify, linksIn, nearYear, rankDocs } from './wiki.ts'
 import type { Doc, Ent } from './types.ts'
@@ -41,6 +41,14 @@ test('factionAt picks the innermost territory alive that year', () => {
   assert.equal(factionAt(ents, 15, 15, 10)?.id, 'duchy')
   assert.equal(factionAt(ents, 15, 15, 60)?.id, 'empire')
   assert.equal(factionAt(ents, 500, 500, 10), undefined)
+})
+
+test('labelSpot stays inside the territory and away from a pin at its centre', () => {
+  const poly = sq(0, 0, 200)
+  const p = labelSpot(poly, [[100, 100]])
+  assert.ok(pointInPoly(p, poly))
+  assert.ok(Math.hypot(p[0] - 100, p[1] - 100) > 30, `label at ${p} sits on the pin`)
+  assert.deepEqual(labelSpot(poly, []).map(Math.round), [100, 100])
 })
 
 test('chainOf survives a parent cycle', () => {

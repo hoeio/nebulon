@@ -22,6 +22,33 @@ export const centroid = (poly: number[][]) => {
   return [poly.reduce((a, p) => a + p[0], 0) / n, poly.reduce((a, p) => a + p[1], 0) / n]
 }
 
+/**
+ * Where to write a territory's name: the grid point inside it that stays
+ * clearest of pins, nudged toward the middle so labels don't hug borders.
+ * ponytail: 12x12 grid sample, not a true pole-of-inaccessibility search.
+ */
+export function labelSpot(poly: number[][], avoid: number[][]): number[] {
+  const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1])
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  const c = centroid(poly)
+  const diag = Math.hypot(x1 - x0, y1 - y0) || 1
+  let best = c
+  let bestScore = -Infinity
+  for (let i = 1; i < 12; i++) {
+    for (let j = 1; j < 12; j++) {
+      const p = [x0 + ((x1 - x0) * i) / 12, y0 + ((y1 - y0) * j) / 12]
+      if (!pointInPoly(p, poly)) continue
+      const clear = Math.min(diag / 4, ...avoid.map((a) => Math.hypot(a[0] - p[0], a[1] - p[1]) * 1.6 + Math.abs(a[1] - p[1])))
+      const score = clear - Math.hypot(p[0] - c[0], p[1] - c[1]) * 0.35
+      if (score > bestScore) {
+        bestScore = score
+        best = p
+      }
+    }
+  }
+  return best
+}
+
 /** Faction chain from a node up to its root. Cycle-safe. */
 export function chainOf<T extends { id: string; parentId?: string }>(nodes: T[], id?: string): T[] {
   const out: T[] = []

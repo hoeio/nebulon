@@ -3,7 +3,7 @@
  * arithmetic, every geometry read goes through stateAt(ent, year).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { alive, centroid, clamp, factionAt, smoothPath, stateAt } from '../lib/geo.ts'
+import { alive, clamp, factionAt, labelSpot, smoothPath, stateAt } from '../lib/geo.ts'
 import { PLACE_KINDS } from '../lib/types.ts'
 import type { Ent, World } from '../lib/types.ts'
 import { addPin, addShape, get, movePin, openEnt, routeClick, set, useStore } from '../state.ts'
@@ -102,7 +102,12 @@ export function MapStage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!drawing || isTyping(e)) return
-      if (e.key === 'Enter') finish(draft)
+      if (e.key === 'Enter') {
+        // Consume it: the naming dialog opens and focuses its input before this
+        // keystroke's keypress, which would otherwise submit the dialog empty.
+        e.preventDefault()
+        finish(draft)
+      }
       if (e.key === 'Backspace') setDraft((d) => d.slice(0, -1))
       if (e.key === 'Escape') {
         if (draft.length) {
@@ -214,6 +219,7 @@ export function MapStage() {
   }, [w.ents, yr, eventWindow])
   const pinPos = (e: Ent) => (drag?.id === e.id ? { x: drag.x, y: drag.y } : stateAt(e, yr))
   const lands = live.terrain.filter((t) => t.kind === 'land')
+  const avoid = [...live.pins, ...live.events].map((p) => [p.x!, p.y!])
   const fs = (n: number) => n * px // font size in screen pixels
 
   return (
@@ -310,7 +316,7 @@ export function MapStage() {
           })}
 
         {live.factions.map(({ e, pts }) => {
-          const [cx, cy] = centroid(pts)
+          const [cx, cy] = labelSpot(pts, avoid)
           const xs = pts.map((p) => p[0])
           const width = Math.max(...xs) - Math.min(...xs)
           const size = clamp(width / ((e.name?.length ?? 4) * 2.2), 12 * px, 30 * px)

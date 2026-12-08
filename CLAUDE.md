@@ -1,63 +1,46 @@
 # Nebulon
 
-Worldbuilding web app. One real idea: a Timeline, an SVG Map and a Markdown Wiki
-all read the same "current year", so moving the year slider changes what the map
-shows and which documents are relevant. A Gemini co-creator reads the world and
+A worldbuilding tool that runs on your own machine. One idea: the **map, the
+timeline and the wiki read the same "current year"**. Scrub the year and
+territory morphs between recorded eras, people travel, events light up, and the
+side panel shows what exists *then*. A Gemini co-creator reads the world and
 **proposes** changes; the user accepts or rejects. It can never write directly.
 
-Live: https://nebulon-mvp.web.app · GCP project `woobin-1295` · Firestore: the
-project's **default** database (nam5) · AI: Cloud Run function `ai` in
-asia-northeast3, key in Secret Manager `GEMINI_API_KEY`.
-
-Status: feature-complete for MVP scope, deployed, manually verified end to end.
-The database is empty on purpose — there is no test data.
-
-The map is more than markers on a plane: terrain can be generated procedurally,
-factions and pins carry recorded **eras** so territory grows and shifts across the
-timeline rather than blinking on and off, marker types are user-defined, and
-characters and events are first-class map entities. See
-`.claude/rules/architecture.md` for the data model.
-
-Verify locally without touching production: run the Firestore and Auth emulators
-and point the client at them. Nothing in the repo does this by default, on
-purpose — `npm run dev` speaks to the live database.
+This branch (`reinvent`) is a ground-up rewrite of the earlier Firebase cloud
+MVP (commit 33b0091 and before). Auth, the public viewer, guestbook, home
+rankings, rate limits and deployment were dropped on purpose — see
+`docs/superpowers/specs/2026-12-08-nebulon-local-design.md`.
 
 ## Commands
 
 ```
 npm install
-cd functions && npm install && cd ..   # REQUIRED before `firebase deploy`
-npm run dev      # http://localhost:5173, proxies /api/ai to the DEPLOYED function
-npm test         # node --test src/pure.test.ts, Node 22+ type-stripping, no framework
-npm run deploy   # vite build + firebase deploy (hosting + rules + function)
+npm run dev        # http://localhost:4317, Vite + the same API as middleware
+npm start          # build, then serve dist/ + API from server/main.ts (127.0.0.1 only)
+npm test           # node --test, no framework (lib + server)
+npm run typecheck  # tsc -b
+GEMINI_API_KEY=… npm start   # co-creator on; GEMINI_MODEL overrides the model
 ```
 
-There is no `.env` and no local secret. Consequence: local AI calls hit
-production Gemini (~$0.004 each) and Firestore is the live database.
+Node >= 23.6 (native TypeScript type stripping runs `server/*.ts` directly).
+Worlds live in `data/worlds/<id>.json` (gitignored); `NEBULON_DATA` overrides
+the directory. Tests and manual checks should point `NEBULON_DATA` at a temp dir
+so they never touch real worlds.
 
 ## Rules
 
 @.claude/rules/invariants.md
 @.claude/rules/architecture.md
 @.claude/rules/gotchas.md
-@.claude/rules/cost.md
 
 `.claude/rules/mvp-spec.md` is the original MVP specification verbatim — the
-source of truth for *intent*. The rules above describe what exists. Read the spec
-before adding a feature that claims to complete it.
+source of truth for the *idea*. The rewrite deliberately departs from its
+dual-panel layout and community/viewer features.
 
 ## Known gaps
 
-- Route junctions (spec 4.3E) — the largest unimplemented piece. Routes are
-  straight lines between two markers; custom multi-point routes exist in the data
-  model (`Ent.points`) but have no UI.
-- Recording an era means redrawing the whole polygon; there is no vertex editing.
-- Undo history is in memory only; a reload starts a fresh 50-step stack.
-- No realtime collaboration — two simultaneous editors overwrite each other.
-- No pagination; the home page reads up to 48 public worlds (51 reads/visit).
-- Search filters client-side over the loaded world. Fine to a few hundred docs.
-- `views` is writable by any reader — rules constrain the *field*, not the value.
-- Mobile works (panels stack under 900px) but is untuned.
-
-Next steps in order: route junctions → paginate home → persist undo per world →
-move `ents` to a subcollection before a world approaches 1 MiB.
+- Routes are straight lines between places; no junctions or shortest-path routing (spec 4.3E).
+- Recording an era redraws the whole polygon; no vertex editing.
+- Undo history is in memory; a reload starts a fresh 100-step stack.
+- One editor at a time: two browser tabs on the same world overwrite each other (last save wins).
+- Co-creator chat history is per-browser (localStorage), not in the world file.

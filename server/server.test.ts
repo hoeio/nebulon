@@ -33,6 +33,26 @@ test('a corrupt file is reported, the rest still list', async () => {
   assert.deepEqual(broken, ['broken.json'])
 })
 
+test('a save based on an old version is refused with 409; without a base it goes through', async () => {
+  const w = world('beta')
+  await writeWorld(w)
+  await writeWorld({ ...w, name: 'tab A', updatedAt: 2 }, 1)
+  await assert.rejects(writeWorld({ ...w, name: 'stale tab B', updatedAt: 3 }, 1), (e: any) => e.status === 409)
+  assert.equal((await readWorld('beta'))?.name, 'tab A')
+  await writeWorld({ ...w, name: 'forced', updatedAt: 4 })
+  assert.equal((await readWorld('beta'))?.name, 'forced')
+})
+
+test('valid JSON in the wrong shape still opens; the filename decides the id', async () => {
+  await writeFile(join(process.env.NEBULON_DATA!, 'copy.json'), JSON.stringify({ id: 'alpha', name: 'Copy', docs: [{ id: 'd' }], ents: 'nope' }))
+  const w = await readWorld('copy')
+  assert.equal(w?.id, 'copy')
+  assert.deepEqual(w?.docs[0], { id: 'd', title: '제목 없음', body: '', year: 0 })
+  assert.deepEqual(w?.ents, [])
+  const { worlds } = await listWorlds()
+  assert.ok(worlds.some((x) => x.id === 'copy' && x.name === 'Copy'))
+})
+
 test('filterProposals drops unknown targets, bodyless pages and repeats', () => {
   const w = world('alpha')
   const out = filterProposals(

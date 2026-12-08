@@ -186,6 +186,14 @@ export function MapStage() {
     }
   }
 
+  // A gesture the browser takes away (system dialog, touch cancel) must not leave
+  // a pin glued to the cursor for the next click to drop somewhere.
+  const reset = () => {
+    pan.current = null
+    stroke.current = null
+    setDrag(null)
+  }
+
   const onPinDown = (e: React.PointerEvent, ent: Ent) => {
     if (e.button !== 0) return
     e.stopPropagation()
@@ -215,11 +223,13 @@ export function MapStage() {
     const events = w.ents
       .filter((e) => e.type === 'event' && Math.abs(e.start - yr) <= eventWindow)
       .map((e) => ({ e, ...stateAt(e, yr), near: 1 - Math.abs(e.start - yr) / eventWindow }))
-    return { terrain, factions, pins, events }
+    // Label spots depend only on this year's geometry, not on hover, drag or zoom.
+    const avoid = [...pins, ...events].map((p) => [p.x!, p.y!])
+    const labels = new Map(factions.map((f) => [f.e.id, labelSpot(f.pts, avoid)]))
+    return { terrain, factions, pins, events, labels }
   }, [w.ents, yr, eventWindow])
   const pinPos = (e: Ent) => (drag?.id === e.id ? { x: drag.x, y: drag.y } : stateAt(e, yr))
   const lands = live.terrain.filter((t) => t.kind === 'land')
-  const avoid = [...live.pins, ...live.events].map((p) => [p.x!, p.y!])
   const fs = (n: number) => n * px // font size in screen pixels
 
   return (
@@ -232,6 +242,8 @@ export function MapStage() {
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
+        onPointerCancel={reset}
+        onLostPointerCapture={reset}
         onDoubleClick={() => drawing && finish(draft)}
         onContextMenu={(e) => e.preventDefault()}
         role="application"
@@ -316,7 +328,7 @@ export function MapStage() {
           })}
 
         {live.factions.map(({ e, pts }) => {
-          const [cx, cy] = labelSpot(pts, avoid)
+          const [cx, cy] = live.labels.get(e.id)!
           const xs = pts.map((p) => p[0])
           const width = Math.max(...xs) - Math.min(...xs)
           const size = clamp(width / ((e.name?.length ?? 4) * 2.2), 12 * px, 30 * px)

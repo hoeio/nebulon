@@ -24,3 +24,18 @@
 6. **Playwright on this Mac** (for screenshots/flow checks): no global install.
    Use `NODE_PATH=~/.npm/_npx/<hash>/node_modules` and
    `executablePath` under `~/Library/Caches/ms-playwright/chromium_headless_shell-1254`.
+
+7. **Shortcuts match `e.code`, not `e.key`.** With the Korean IME on, V arrives
+   as "ㅍ"; with Shift, `]` arrives as `}`. In Playwright press
+   `Shift+BracketRight`, not `Shift+]` (that sends key `]` with shiftKey, which
+   no real keyboard does).
+
+8. **Number fields commit on blur/Enter (`NumField`).** Clamping per keystroke
+   made "600" impossible to type when start was 90. In tests, `fill()` then
+   press Enter.
+
+9. **A year change does not bump `updatedAt`.** It's a view setting, so it never
+   makes another tab stale; only `commit()` does. A conflict test needs a real edit.
+
+10. **Restart the test server after editing `server/*`.** `node server/main.ts`
+    doesn't reload; a stale process silently runs the old code.

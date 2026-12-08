@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { chainOf, factionAt, labelSpot, pointInPoly, stateAt, withKey } from './geo.ts'
 import { genTerrain } from './terrain.ts'
 import { backlinks, linkify, linksIn, nearYear, rankDocs } from './wiki.ts'
+import { alternating, normalizeWorld, withoutEnt } from './world.ts'
 import type { Doc, Ent } from './types.ts'
 
 const sq = (x: number, y: number, s: number) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]]
@@ -87,4 +88,50 @@ test('genTerrain is deterministic and draws land', () => {
   const a = genTerrain(7, 1600, 1000)
   assert.ok(a.some((s) => s.kind === 'land'))
   assert.deepEqual(a, genTerrain(7, 1600, 1000))
+})
+
+test('normalizeWorld makes a hand-edited file renderable and drops what cannot be drawn', () => {
+  const w = normalizeWorld(
+    {
+      name: 'X', from: 100, to: 50,
+      docs: [{ id: 'd', title: 'A' }, { title: 'no id' }],
+      ents: [
+        { id: 'a', type: 'place', x: 1, y: 2 },
+        { id: 'b', type: 'dragon' },
+        { id: 'c', type: 'faction', start: 10, end: 5, points: [[0, 0], [1], ['x', 2], [3, 3]], keys: [{ year: 1, points: [[0, 0]] }, { year: 2, x: 1, y: 1 }] },
+      ],
+    },
+    'file-id'
+  )
+  assert.equal(w.id, 'file-id')
+  assert.equal(w.to, 101)
+  assert.deepEqual(w.docs, [{ id: 'd', title: 'A', body: '', year: 100 }])
+  assert.deepEqual(w.ents.map((e) => e.id), ['a', 'c'])
+  assert.deepEqual(w.ents[0], { id: 'a', type: 'place', x: 1, y: 2, start: 100, end: 101 })
+  assert.deepEqual(w.ents[1].points, [[0, 0], [3, 3]])
+  assert.equal(w.ents[1].end, 10)
+  assert.deepEqual(w.ents[1].keys, [{ year: 2, x: 1, y: 1 }])
+  assert.throws(() => normalizeWorld([], 'x'))
+})
+
+test('withoutEnt removes routes to it and clears allegiances and parents', () => {
+  const w = normalizeWorld(
+    {
+      ents: [
+        { id: 'f', type: 'faction' }, { id: 'g', type: 'faction', parentId: 'f' },
+        { id: 'p', type: 'place', factionId: 'f' }, { id: 'q', type: 'place' },
+        { id: 'r', type: 'route', from: 'p', to: 'q' },
+      ],
+    },
+    'x'
+  )
+  const out = withoutEnt(withoutEnt(w, 'f'), 'p')
+  assert.deepEqual(out.ents.map((e) => [e.id, e.parentId, e.factionId]), [['g', undefined, undefined], ['q', undefined, undefined]])
+})
+
+test('alternating merges same-speaker turns and opens with the user', () => {
+  const turns: { role: 'user' | 'model'; text: string }[] = [
+    { role: 'model', text: 'm0' }, { role: 'user', text: 'a' }, { role: 'user', text: 'b' }, { role: 'model', text: 'm1' },
+  ]
+  assert.deepEqual(alternating(turns), [{ role: 'user', text: 'a\n\nb' }, { role: 'model', text: 'm1' }])
 })
